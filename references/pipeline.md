@@ -207,12 +207,15 @@ def frame(t: float):
 
 ```powershell
 cd "<项目>\03-动画"
-python check_layout.py s07 --step 0.5
-python check_text.py s07 --fps 10
+python check_layout.py s07
+python check_text.py s07
 python audit_band.py s07
 python audit_canvas.py s07
 python audit_text_band.py s07
 ```
+
+命令行参数一律可以省：六道的采样口径都取 `layout.SAMPLE_FPS`（10fps）。
+要临时采密一点就 `--fps 20`（`check_layout.py` 是 `--step`，单位秒）。
 
 场景筛选一律**大小写不敏感**：`s07` / `S07` / `s07_55cents` / `scenes/s07_55cents.py` 都行。
 
@@ -268,22 +271,29 @@ EP.05 实测（19 场 / 302.7 s，5 并发）：片段 454 s、合成 817 s。
 ```powershell
 cd "<项目>\03-动画"
 
-python check_layout.py s01 s02 --step 0.5   # ①
-python check_text.py --fps 10               # ②
-python audit_band.py                        # ③
-python audit_canvas.py                      # ④
-python audit_timing.py                      # ⑤
-python audit_text_band.py                   # ⑥
+python check_layout.py s01 s02   # ①
+python check_text.py             # ②
+python audit_band.py             # ③
+python audit_canvas.py           # ④
+python audit_timing.py           # ⑤
+python audit_text_band.py        # ⑥
 ```
+
+六道**都用默认参数**、采样同为 `layout.SAMPLE_FPS`（10fps）；
+六道全部 `rc=0` 才算过，任何一道 `rc=1` 都得改画面，不许改判据。
+
+退出码约定：`0` 通过；`1` 检出不合格——**包括"该查的东西不存在"**（零场、外接框撑满、帧渲不出来）；
+`2` 参数写错或输入文件缺失（还没到能判的程度，例如 `cues.json` 没生成）。
+两种非零都要当场处理，不许把 `1`/`2` 当成"大概没事"继续往下走。
 
 | 脚本 | 参数 | 判据（脚本里写死的才是真数） |
 |---|---|---|
-| `check_layout.py` | `--step` 采样间隔、`--margin` 圆外扩容差、`--save` 存违规帧 | 圆侵入 0px；字幕带 <300px；安全区外只允许飞出镜头 |
-| `check_text.py` | `--fps`、`--ratio 0.35`、`--min-px 900` | 无重叠（重叠面积 ≥ 小字框 35% 才报） |
-| `audit_band.py` | 场景（`s12` / `S12`） | 字幕带 y 1300–1460 内无**文字** |
-| `audit_canvas.py` | 场景 | 宽 ≥80%（对 936）、下沿 ≥1150 |
-| `audit_timing.py` | 场景、`--thresh`（**变化像素个数**，默认 900）、`--fps` | 事件贴台词、无 >1.2s 死区 |
-| `audit_text_band.py` | 场景、`--fps` | 文字框全在 x 72–1008 / y 140–1290 |
+| `check_layout.py` | `--step` 采样间隔（秒）、`--margin` 圆外扩容差、`--save` 存违规帧 | 圆侵入 0px；字幕带 0px（容忍 `BAND_TOLERANCE`=0，与 ⑥ 同）；安全区外只允许飞出镜头 |
+| `check_text.py` | `--fps`、`--ratio 0.35`、`--min-px 900` | 无重叠（重叠面积 ≥ 小字框 35% 才报）；**任何一帧抛异常 → 整体 FAIL** |
+| `audit_band.py` | 场景（`s12` / `S12`）、`--fps` | 字幕带 y 1300–1460 内无**文字**，容忍 0px |
+| `audit_canvas.py` | 场景、`--fps` | 场景存在且非空（0 场 → rc=1）；构图框宽 ≥80%、下沿 ≥1150（满屏层不算构图）；标题层不出标题带（±`TITLE_TOL`，默认 12px） |
+| `audit_timing.py` | 场景、`--thresh`（**变化像素个数**，默认 900）、`--fps` | 时间轴/场次表算术自洽、cue 不越界不重叠且落在场次里、场内无 >1.2s 死区 |
+| `audit_text_band.py` | 场景、`--fps`、`--top/--bottom/--left/--right`（放宽松会打印警告） | 文字框全在 x 72–1008 / y 140–1290 |
 
 ③ 与 ⑥ 的分工：③ 只查字幕带、逐场报压带像素；⑥ 查四条边（上沿 140 / 下沿 1290 / 左右 72–1008）。
 两道都留着——③ 定位快，⑥ 抓标题层顶边。

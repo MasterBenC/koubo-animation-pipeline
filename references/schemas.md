@@ -172,6 +172,28 @@ def src_to_out(t):
 
 ---
 
+## 7. `schedule.json` — 单集时间轴（新片必填）
+
+`layout.py` 里带的是 **EP.01 的样例时间轴**，`install.py` 建新片会原样复制过去。
+在 `<项目>/03-动画/schedule.json` 写本片的真数据，`layout.py` 启动时会覆盖掉样例表
+（`layout.SCHEDULE_SOURCE` 会变成 `"schedule.json"`，⑤ `audit_timing` 开头会打印出来）：
+
+```json
+{
+  "schedule":    [[0.0, 12.55, "full"], [12.55, 21.40, "pip"]],
+  "scene_slots": [["S01", "s01_valuation_haircut", 0.0, 12.55, 12.55],
+                  ["S02", "s02_cutaway", 12.55, 21.40, 8.85]]
+}
+```
+
+- `schedule`：`[起, 止, 状态]`，状态只有 `full`（全屏）和 `pip`（缩成圆头像）；
+- `scene_slots`：`[编号, 场景文件主干, 起, 止, 时长]`，`止 - 起` 必须等于时长
+  （⑤ 会算这条，算不平直接判失败）；
+- 缺任一字段、或 JSON 写坏 → `layout.py` 直接抛异常（宁可装不上，也不要按上一集的节奏切人物）；
+- **不写这个文件，⑤ 就会拿 EP.01 的时段找本片的场景**，台词和场次全错位。
+
+---
+
 ## 附：`TEXT` 字典（不是 JSON，但也是契约）
 
 写在场景目录的 `TEXT`（`scene_kit.py` 顶部）：

@@ -24,6 +24,8 @@ _paths.ensure_import_path()
 
 from PIL import Image, ImageDraw
 
+import numpy as np
+
 import layout as L
 from motion import (C, Canvas, clamp, ease_in_out_cubic, ease_out_back, ease_out_cubic,
                     lerp, stage, vertical_gradient)
@@ -149,9 +151,17 @@ def scrim_box() -> tuple[int, int, int, int]:
     """顶部薄膜覆盖的区域 (x0, y0, x1, y1)，满幅。
 
     验收脚本（①④）会把这个矩形排除在「内容」之外：它是固定的背景件，
-    不是这一场画出来的东西。标题落在里面的位置由 ⑥ audit_text_band 单独查。
+    不是这一场画出来的东西。标题落在里面的位置由 ⑥ audit_text_band 查，
+    ④ audit_canvas 另有一道 TITLE_BAND 检查补上标题层（否则标题全在排除区里，
+    ①④ 对它完全失明）。
+
+    高度取 `TITLE_BAND[1] + 10` 而不是 `CONTENT[1] - 30`：
+    `scrim_top()` 的渐变高度是 `CONTENT[1] - 30`，排除区只要盖住它即可。
+    旧写法在 corner 版式上两者都是 370、看不出问题，但 cut 版式
+    （CONTENT[1]=220 → 190，TITLE_BAND=(140,212)）里，190–212 这段标题层
+    反而落在排除区**外**，会被 ①④ 当成「内容」误判。
     """
-    return (0, 0, W, int(L.CONTENT[1] - 30))
+    return (0, 0, W, int(L.TITLE_BAND[1] + 10))
 
 
 def scrim_top(height: int | None = None, strength: int = 210) -> Image.Image:
@@ -215,6 +225,19 @@ def scene_head(c: Canvas, key, t: float, t_in: float = 0.30, dur: float = 0.50,
 
 
 # ---------------------------------------------------------------- 图形
+
+def bg_ref(mod, t: float):
+    """取场景自带 `bg_frame(t)` 渲出来的「同一帧纯背景」（RGB int16），没写返回 None。
+
+    这是照片底 / 双色底 / 点阵底唯一正确的做差基准：通用底（`canvas(0)`）和场景真实背景
+    差了整张图，直接拿通用底做差会把每一帧都判成「满屏内容」。
+    ① check_layout 和 ④ audit_canvas 共用这一份，别再各写一套。
+    """
+    fn = getattr(mod, "bg_frame", None)
+    if fn is None:
+        return None
+    return np.asarray(fn(t).finish().convert("RGB")).astype(np.int16)
+
 
 def bar(c: Canvas, t: float, x: float, y: float, w: float, h: float, frac: float,
         color, t_in: float = 0.0, dur: float = 0.8, bg_color=(127, 166, 201, 28),

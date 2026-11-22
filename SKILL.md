@@ -297,8 +297,9 @@ def frame(t: float):                         # ③ 这一帧画什么
 | `motion.py` | `Canvas`（`text / text_mixed / rect / rounded_rect / line / ellipse / polygon / glow / vignette / paste / _comp / finish`）、`stage / ease_* / spring / clamp / lerp / C`、`text_tracking()` |
 
 **先列台词表再挂元素**（铁律 5）。每写完一场立刻跑单场版验收（命令同阶段 7，多传一个场景号）：
-`check_layout.py s07 --step 0.5` → `check_text.py s07 --fps 10` → `audit_band.py s07` →
-`audit_canvas.py` → `audit_text_band.py s07`。⑤ `audit_timing` 留到整条时间轴齐了再跑
+`check_layout.py s07` → `check_text.py s07` → `audit_band.py s07` →
+`audit_canvas.py s07` → `audit_text_band.py s07`（默认参数就是 10fps，别再加 `--step 0.5` 把自己调松）。
+⑤ `audit_timing` 留到整条时间轴齐了再跑
 （它要把 `cues.json` 和场次表对起来）。
 
 ### 阶段 6 · 渲染 + 合成
@@ -330,21 +331,21 @@ ffmpeg -hide_banner -y -i "../02-剪辑/04-合成.mp4" \
 
 ```bash
 cd 03-动画
-python check_layout.py s01 s02 --step 0.5   # ①越界 / 压圆 / 进字幕带
-python check_text.py --fps 10               # ②文字重叠
+python check_layout.py s01 s02              # ①越界 / 压圆 / 进字幕带
+python check_text.py                        # ②文字重叠
 python audit_band.py                        # ③文字进字幕带（逐字精确）
-python audit_canvas.py                      # ④画布利用率（宽 ≥80%、下沿 ≥1150）
-python audit_timing.py                      # ⑤节拍 vs 台词
+python audit_canvas.py                      # ④画布利用率 + 标题层越界 + 空场
+python audit_timing.py                      # ⑤时间轴 / cue / 节拍 vs 台词
 python audit_text_band.py                   # ⑥文字整体出界
 ```
 
 | 检查 | 判据（以脚本为准） | 不通过的典型症状 |
 |---|---|---|
-| ① `check_layout` | 圆侵入 0px、字幕带 <300px、安全区外仅允许飞出镜头 | 内容压头像、字被字幕盖 |
-| ② `check_text` | 重叠面积 < 小字框 35%，或 <900px² | 两行字叠一起 |
-| ③ `audit_band` | 字幕带（y 1300–1460）内无**文字** | 标题排到 y1300 以下 |
-| ④ `audit_canvas` | 宽 ≥80%（对 936）、下沿 ≥1150 | 只用半边画布、下半屏空 |
-| ⑤ `audit_timing` | 事件贴台词、无 >1.2s 死区 | 画面自己走、结尾静止 |
+| ① `check_layout` | 圆侵入 0px、字幕带 0px（与 ⑥ 共用 `BAND_TOLERANCE`=0）、安全区外仅允许飞出镜头 | 内容压头像、字被字幕盖 |
+| ② `check_text` | 重叠面积 < 小字框 35%，或 <900px²；**有帧抛异常即 FAIL** | 两行字叠一起、场景脚本崩了没人知道 |
+| ③ `audit_band` | 字幕带（y 1300–1460）内无**文字**（容忍 0px） | 标题排到 y1300 以下 |
+| ④ `audit_canvas` | 场景存在且非空（**0 场 → rc=1**）、构图框宽 ≥80%（对 936）、下沿 ≥1150、标题层不出标题带 | 只用半边画布、下半屏空、整场空帧 |
+| ⑤ `audit_timing` | 时间轴算术自洽、cue 不越界不重叠且落在场次里、无 >1.2s 死区 | 画面对不上台词、换片没改场次表 |
 | ⑥ `audit_text_band` | 文字框全在 x 72–1008 / y 140–1290 | 副标顶出右边界、标题压进字幕带 |
 
 三道边界检查的分工，别搞混：
@@ -418,7 +419,8 @@ python 管线/组件/outro_terminal.py --attach "02-剪辑/05-成片.mp4" --out 
 - **仅竖屏 1080×1920**：`portrait/corner` 是唯一 `status=ready` 的版式；
   `portrait/cut` 只有几何、没有状态机；横屏两组参数还是空的（`activate()` 会直接抛
   `NotImplementedError`，不会静默出错）。
-- `measure_head.py`（OpenCV 5 读不了 YuNet，且 cv2 在中文路径下打不开文件）——
-  头部标定用手动网格法，见 `references/layout-rules.md`。
+- 头部标定**没有脚本**（OpenCV 5 读不了 YuNet，且 cv2 在中文路径下打不开文件；
+  早期文档提过的 `measure_head.py` 从来没进过仓库）——一律用手动网格法，
+  见 `references/layout-rules.md` 第二节。
 - `vision.py` 需要环境变量 `VISION_API_KEY`（或 `OPENAI_API_KEY`），可选
   `VISION_BASE_URL` / `VISION_MODEL`；没设直接报错退出。

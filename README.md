@@ -158,7 +158,7 @@ koubo-animation-pipeline/
 │   ├── api-reference.md      layout / motion / scene_kit 的全部公开签名
 │   ├── layout-rules.md       版式规则 / 节拍纪律 / 头部标定法
 │   ├── modes.md              四种版式的选型判据
-│   └── pitfalls.md           34 条真实踩过的坑
+│   └── pitfalls.md           44 条真实踩过的坑
 └── assets/pipeline/          全部可执行代码
     ├── scripts/              transcribe / build_edl / cut / build_cues / make_srt /
     │                         motion / render_scene / vision
@@ -211,13 +211,40 @@ python 管线/组件/outro_terminal.py --attach 02-剪辑/05-成片.mp4 --out 06
 
 - 面向**单人出镜**的口播（多人对话没有做过）
 - 仅竖屏 1080×1920；横屏参数未定
-- 版式默认值来自一支财经片，换题材要重新标定头部裁切框（`references/layout-rules.md` 有方法）
-- `measure_head.py` 在 OpenCV 5 上不可用（读不了 YuNet），头部标定用手动网格法
+- 版式默认值来自一支财经片，换题材要重新标定头部裁切框（`references/layout-rules.md` 有手动网格法）
+- **没有自动测头部的脚本**：OpenCV 5 既读不了 YuNet、cv2 又打不开中文路径下的文件，
+  头部框靠手动网格法量（抽 6–8 帧 → 叠 120px 网格 → 肉眼读头顶/下巴/左右耳）
+- `layout.py` 里的 `SCHEDULE` / `SCENE_SLOTS` 是 **EP.01 的样例数据**：新片必须在项目目录写
+  `03-动画/schedule.json` 覆盖（字段见 `references/schemas.md`），否则第五道验收会拿上一集的时段
+  去找本片的场景
 - 不做 BGM 自动配乐（留给后期）
 
 ---
 
 ## 版本
+
+**0.4.2** · 验收整改（六道从「会静默通过」改成「真能失败」）
+
+- ⑤ `audit_timing.py` 的 `main` 以前恒 `return 0`，等于没有这道：现在真判
+  ——时间轴/场次表算术自洽（`止-起==时长`、段与段首尾相接、段不重叠）、场次不越界不重叠、
+  cue 起止越界/重叠/空文案、**每条 cue 起点必须落在某个场次槽位里**（换片只改 cues 不改场次表
+  的典型翻车）、场内 >1.2s 死区；任何一条不过打印中文原因并 `rc=1`
+- ④ `audit_canvas.py`：零场（`s99` / 空目录）以前打印"0 场不达标"并 `rc=0`，现在 `rc=1`；
+  极空场景（变化像素 <50）以前 `continue` 跳过，现在记 FAIL；
+  构图框改从 `scrim_box()` 排除区之外算，**满屏层（`K.dim()` / 照片底 / 整屏卡片）不再把框
+  撑成全画布**（以前 `MIN_WIDTH`/`MIN_BOTTOM` 恒真）；另开一条标题层通道：标题文字框必须落在
+  `TITLE_BAND ± TITLE_TOL`，① 与 ④ 都不再把标题层当排除区
+- ② `check_text.py`：`except Exception: continue` 改成收集异常，末尾汇总
+  `[FAIL] N 帧抛异常` + 真实异常摘要 + `rc=1`（以前全部帧崩掉也照样打 `[OK ] 无文字重叠`）
+- 采样率统一成 `layout.SAMPLE_FPS`（10fps，只定义一处）：① 原来 0.5s 一采、② 10fps、
+  ③ 固定 0.5s、④ 每场 9 帧、⑥ 1fps；现在六道同口径，`--fps/--step` 可以省
+- 字幕带容忍度统一成 `layout.BAND_TOLERANCE`（=0）：① 原来容忍 299px、⑥ 1px，同一块区域两套标准
+- `smoke_test.py` 不再用 `--step 1.0 / --fps 2 / --fps 1 / --thresh 300` 把验收调松再断言通过
+  （全部走默认值），并补三条断言：片段真产出了、音视频轨都在、整合响度 −14 ± 1.5 LUFS
+- 单集时间轴外置：`<项目>/03-动画/schedule.json`（`layout.py` 里的 `SCHEDULE`/`SCENE_SLOTS`
+  明确标注为 EP.01 样例数据），字段契约见 `references/schemas.md` 第 7 节
+- 删掉三处指向不存在文件 `measure_head.py` 的引用（README / `pitfalls.md` 18 / `SKILL.md`），
+  改为「没有自动化头部脚本，一律手动网格法」；`pitfalls.md` 条数从 34 订正为 44
 
 **0.4.1** · 第三条成片回灌（EP.05「英伟达 48 小时四连反转」）
 

@@ -85,7 +85,8 @@
 
 18. **OpenCV 5.0 移除了 `CascadeClassifier`，且新 ONNX 导入器读不了 YuNet**
     （`Can't read ONNX file`，ASCII 路径也一样）。另外 **cv2 在中文路径下打不开文件**。
-    → `measure_head.py` 不可用，头部标定改**手动网格法**：
+    → 所以仓库里**没有**自动测头部的脚本（早期文档提过的 `measure_head.py` 从来没进过仓库，
+    别去找），头部标定一律用**手动网格法**：
     ffmpeg 抽 6–8 帧 → 缩到 540×960 → 叠 120px 网格 → 拼联系表 → 肉眼读头顶/下巴/左右耳
     → 取并集最小框 → 放大 4%（完整步骤见 `layout-rules.md` 第二节）。
 

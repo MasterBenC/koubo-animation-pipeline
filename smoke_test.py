@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""全链路冒烟：装 → 场景 → 六道验收 → 渲片段 → 合成 → 响度 → cues/srt。
+"""全链路冒烟：装 → 场景 → 六道验收 → 渲片段 → 合成 → 响度断言 → cues/srt。
+
+六道验收全部用**默认参数**（采样 = layout.SAMPLE_FPS 10fps），
+成片阶段断言三件事：片段真的产出了、音视频轨都在、整合响度在 -14 ± 1.5 LUFS。
 
 在一个临时工作区里跑，不碰真实项目。
 用法: python smoke_test.py [--keep]
@@ -7,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -99,7 +103,7 @@ def main() -> int:
     anim = proj / "03-动画"
     scripts = root / "管线" / "scripts"
 
-    print("\n== 1. 写场景 + 收标题文案 ==")
+    print("\n== 1. 写场景 + 收标题文案 + 单集时间轴 ==")
     (anim / "scenes" / "s01_valuation_haircut.py").write_text(SCENE, encoding="utf-8")
     kit = anim / "scene_kit.py"
     text = kit.read_text(encoding="utf-8")
@@ -107,6 +111,15 @@ def main() -> int:
                         'TEXT: dict[str, object] = {\n    "s01_valuation_haircut": '
                         '("估值被砍掉三分之一", "两万亿的预期，一夜回到一万五"),')
     kit.write_text(text, encoding="utf-8")
+
+    # 单集时间轴写在**项目自己的** schedule.json 里（layout.py 自带的是 EP.01 样例数据）。
+    # 不写这个文件，⑤ audit_timing 会拿 EP.01 的时段（S01 13.35–25.90s）去找本片的场景，
+    # 台词和场次对不上；这也正是 P0-3 要修的那条「冒烟靠残留数据恰好通过」。
+    (anim / "schedule.json").write_text(json.dumps({
+        "schedule": [[0.0, 12.55, "full"]],
+        "scene_slots": [["S01", "s01_valuation_haircut", 0.0, 12.55, 12.55]],
+    }, ensure_ascii=False, indent=1), encoding="utf-8")
+    print("     schedule.json: 1 段 full / 1 场 S01 0.00-12.55")
 
     print("\n== 2. 中间件（模拟阶段 1/2 的产物）==")
     (proj / "02-剪辑").mkdir(parents=True, exist_ok=True)
@@ -129,18 +142,21 @@ def main() -> int:
          "-c:a", "aac", "-shortest", proj / "02-剪辑" / "03-超分.mp4"])
 
     print("\n== 4. 六道验收 ==")
+    # 全部用默认参数：默认采样 = layout.SAMPLE_FPS（10fps），六道同口径。
+    # 旧版这里给每道都塞了 --step 1.0 / --fps 2 / --fps 1，等于把验收调到最松再断言通过。
     checks = [
-        (["check_layout.py", "s01", "--step", "1.0"], 0),
-        (["check_text.py", "S01", "--fps", "2"], 0),
-        (["audit_band.py", "S01"], 0),
-        (["audit_canvas.py"], 0),
-        (["audit_timing.py", "s01", "--thresh", "300"], 0),
-        (["audit_text_band.py", "--fps", "1"], 0),
+        ["check_layout.py", "s01"],
+        ["check_text.py", "S01"],
+        ["audit_band.py", "S01"],
+        ["audit_canvas.py"],
+        ["audit_timing.py", "s01"],
+        ["audit_text_band.py"],
     ]
-    for args, _ in checks:
+    for args in checks:
         r = run([PY] + args, cwd=anim, check=False)
+        print(f"     rc={r.returncode}")
         if r.returncode != 0:
-            raise SystemExit(f"验收没过：{args[0]}")
+            raise SystemExit(f"验收没过：{args[0]} rc={r.returncode}")
 
     print("\n== 5. 构图验收图 + 三档对比图 ==")
     run([PY, scripts / "render_scene.py", "scenes/s01_valuation_haircut.py",
@@ -154,6 +170,10 @@ def main() -> int:
 
     print("\n== 6. 渲片段 + 合成 + 响度 ==")
     run([PY, "build_clips.py", "--force", "--jobs", "2", "--crf", "32", "s01"], cwd=anim)
+    clips = sorted((anim / "scenes" / "clips").glob("*.mp4"))
+    if not clips:
+        raise SystemExit("剪辑链路断言失败：build_clips 没产出任何片段（scenes/clips/*.mp4）")
+    print(f"     片段 {len(clips)} 个：{', '.join(c.name for c in clips)}")
     run([PY, "compose_final.py", "--out", proj / "02-剪辑" / "04-合成.mp4"], cwd=anim)
     run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
          "-i", proj / "02-剪辑" / "04-合成.mp4",
@@ -163,8 +183,23 @@ def main() -> int:
     probe = run(["ffprobe", "-v", "error", "-show_entries",
                  "format=duration:stream=codec_type", "-of", "csv=p=0",
                  proj / "02-剪辑" / "05-成片.mp4"], check=False)
+    if "audio" not in (probe.stdout or "") or "video" not in (probe.stdout or ""):
+        raise SystemExit(f"成片断言失败：05-成片.mp4 缺音轨或视频轨（{probe.stdout!r}）")
     ebur = run(["ffmpeg", "-hide_banner", "-i", proj / "02-剪辑" / "05-成片.mp4",
-                "-af", "ebur128", "-f", "null", "-"], check=False, tail=12)
+                "-af", "ebur128", "-f", "null", "-"], check=False, tail=40)
+    # 响度断言（N8）：以前这三步全是 check=False，响度跑成多少都算通过。
+    # 只认 Summary 里的 Integrated loudness——ebur128 在音频起来之前会先打一行
+    # `I: -70.0 LUFS`（无信号），取第一个匹配必然拿到 -70。
+    txt = (ebur.stdout or "") + (ebur.stderr or "")
+    hits = re.findall(r"Integrated loudness:\s*\n\s*I:\s*(-?\d+(?:\.\d+)?)\s*LUFS", txt)
+    if not hits:
+        hits = re.findall(r"I:\s*(-?\d+(?:\.\d+)?)\s*LUFS", txt)[-1:]
+    if not hits:
+        raise SystemExit("响度断言失败：ebur128 没有输出整合响度（I: ... LUFS）")
+    lufs = float(hits[-1])
+    print(f"     整合响度 {lufs:.1f} LUFS（目标 -14 ± 1.5）")
+    if abs(lufs + 14.0) > 1.5:
+        raise SystemExit(f"响度不合规：{lufs:.1f} LUFS，目标 -14 ± 1.5（配方见 pipeline.md）")
 
     print("\n== 7. 字幕 ==")
     run([PY, scripts / "make_srt.py", "--proj", proj, "-o", proj / "final.srt"])

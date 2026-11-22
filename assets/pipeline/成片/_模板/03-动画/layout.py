@@ -42,11 +42,15 @@
 
     SCHEDULE / SCENE_SLOTS 是「这一支片子」的分段和场次表，不是版式参数。
     装新片时整块换掉；没换会导致验收脚本找不到场景、节拍表对不上。
+    推荐写在 <项目>/03-动画/schedule.json（本模块优先读它，见 SCHEDULE 上方的格式），
+    这样换片只改一个数据文件；文件里自带的两张表是 EP.01 的样例数据，只当格式示例。
     版式参数只管 PROFILES 里对应的那一块。
 """
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
 
 # ============================================================ 时间口径
 
@@ -166,9 +170,44 @@ def activate(name: str) -> None:
     PIP_ENTER, PIP_EXIT, PIP_POP = p["enter"], p["exit"], p["pop"]
 
 
+# ============================================================ 验收口径（六道共用）
+
+# 采样帧率：六道验收**只在这里定义一次**，别在各自脚本里写死。
+# 依据：`scene_kit` 的入场动效是 `stage()` 0.35–0.55s、标题层还带 10px 位移、
+# headline 带 18px 位移。10fps = 每 100ms 一帧，一次 0.35s 的入场至少落 3 帧；
+# 再稀（0.5s / 1fps）就会出现「整段入场落在两次采样之间」——肉眼看得见、验收看不见。
+SAMPLE_FPS = 10.0
+
+# 字幕带容忍像素数：0 = **一个像素都不许进**（README / 版式规范反复强调的那条铁律）。
+# ① check_layout（图形，按像素数）和 ⑥ audit_text_band（文字，按文字框）都读这一个值，
+# 两边判据必须一致——历史上 ① 容忍 299px、⑥ 1px 就红，同一块区域两套标准。
+# 要改（比如为了容忍抗锯齿 1–2px），改这里，并且在文档里写明数值依据。
+BAND_TOLERANCE = 0
+
+
+def band_overlap(y0: float, y1: float) -> float:
+    """一个 y 区间压进字幕带的像素数（0 = 没进）。③⑥ 用它，口径和 ① 的像素计数一致。"""
+    b0, b1 = SUBTITLE_BAND
+    return max(0.0, min(y1, b1) - max(y0, b0))
+
+
+def band_limit() -> int:
+    """文字/图形允许到达的最低 y（= 字幕带上沿 + 容忍度）。⑥ 用它约束文字框下沿。"""
+    return int(SUBTITLE_BAND[0] + BAND_TOLERANCE)
+
+
 # ============================================================ 时间轴（★ 单集数据，装新片整块替换）
 
 # 段落状态：'full' 全屏 / 'pip' 缩角（cut 模式下语义不同，见 references/modes.md）
+#
+# ★★ 下面两张表是 **EP.01 的真实数据，只当格式示例**。新片必须换掉，否则
+#    compose_final 会按 EP.01 的节奏切人物、audit_timing 找不到你的场次。
+#    两种改法，任选一种：
+#      1) **不动这个文件**，在 <项目>/03-动画/schedule.json 写（本模块优先读它）：
+#           {"schedule":    [[0.0, 13.35, "full"], ...],
+#            "scene_slots": [["S01", "s01_valuation_haircut", 0.0, 12.55, 12.55], ...]}
+#      2) 直接改下面两张表。
+#    `SCHEDULE_SOURCE` 会告诉验收脚本现在读的是哪一份（⑤ audit_timing 会打印出来）。
 SCHEDULE = [
     (0.00, 13.35, "full"),       # 钩子1：807 亿
     (13.35, 25.90, "pip"),       # 钩子2：估值 2万亿→1.5万亿
@@ -202,6 +241,35 @@ SCENE_SLOTS = [
 ]
 
 BEATS = []  # 由 build_timeline.py 填充
+
+
+# ------------------------------------------------ 单集数据的外部真源（优先于上面的表）
+SCHEDULE_FILE = Path(__file__).resolve().parent / "schedule.json"
+SCHEDULE_SOURCE = "layout.py（EP.01 样例数据）"
+
+
+def _load_schedule_file() -> None:
+    """`<项目>/03-动画/schedule.json` 存在就覆盖上面的两张表。
+
+    为什么要有它：`install.py` 每次建新片都原样复制模板，`layout.py` 里的 EP.01 时间轴
+    会跟着过去；写在 json 里，换片只改一个数据文件，`--force` 也不会冲掉。
+    json 写坏了直接抛异常（宁可装不上，也不要按上一集的节奏切人物）。
+    """
+    global SCHEDULE, SCENE_SLOTS, SCHEDULE_SOURCE
+    if not SCHEDULE_FILE.exists():
+        return
+    data = json.loads(SCHEDULE_FILE.read_text(encoding="utf-8-sig"))
+    sch, slots = data.get("schedule"), data.get("scene_slots")
+    if sch is None or slots is None:
+        raise ValueError(f"{SCHEDULE_FILE} 缺 schedule / scene_slots 字段"
+                         "（格式见 layout.py 里 SCHEDULE 上方的注释）")
+    SCHEDULE = [(float(a), float(b), str(s)) for a, b, s in sch]
+    SCENE_SLOTS = [(str(sid), str(stem), float(t0), float(t1), float(dur))
+                   for sid, stem, t0, t1, dur in slots]
+    SCHEDULE_SOURCE = "schedule.json"
+
+
+_load_schedule_file()
 
 
 # ============================================================ 状态与几何
